@@ -79,13 +79,18 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 	attemptState := a.state
 	a.mu.Unlock()
 
+	ok := false
 	defer func() {
 		a.mu.Lock()
 		a.refreshing = false
 		if interval < 15 {
 			interval = 60
 		}
-		a.nextRefresh = time.Now().Add(time.Duration(interval) * time.Minute)
+		wait := time.Duration(interval) * time.Minute
+		if !ok {
+			wait = refreshRetryDelay(interval)
+		}
+		a.nextRefresh = time.Now().Add(wait)
 		a.mu.Unlock()
 	}()
 	_ = a.St.SaveState(attemptState)
@@ -179,6 +184,7 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 			}
 		}()
 	}
+	ok = true
 	return nil
 }
 
@@ -208,6 +214,20 @@ func (a *App) isUserOffline() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.userOffline
+}
+
+// refreshRetryDelay is how soon a failed subscription refresh is retried.
+// A transient outage at boot or after standby must not leave the TV without
+// fresh servers for a whole refresh interval.
+func refreshRetryDelay(intervalMin int) time.Duration {
+	if intervalMin < 15 {
+		intervalMin = 60
+	}
+	d := time.Minute
+	if max := time.Duration(intervalMin) * time.Minute; d > max {
+		d = max
+	}
+	return d
 }
 
 func (a *App) recordRefreshError(err error) {

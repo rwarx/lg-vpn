@@ -275,6 +275,12 @@ func (a *App) firstRun(ctx context.Context) {
 	a.mu.Unlock()
 
 	if url != "" && (!hasNodes || time.Since(last) > time.Hour) {
+		// On a cold boot the daemon can start before DHCP/the uplink is
+		// ready. Wait briefly for internet instead of recording a failed
+		// refresh that would otherwise wait a full interval.
+		if !a.waitInternet(ctx, 45*time.Second) {
+			a.Log.Warnf("первичное обновление: интернет пока недоступен")
+		}
 		if err := a.Refresh(ctx, false); err != nil {
 			a.Log.Warnf("первичное обновление подписки: %v", err)
 		}
@@ -950,6 +956,23 @@ func (a *App) ExternalIP(ctx context.Context) (string, error) {
 	a.mu.Unlock()
 	_ = a.St.SaveState(st)
 	return ip, nil
+}
+
+// waitInternet polls the physical uplink until it is reachable or max passes.
+func (a *App) waitInternet(ctx context.Context, max time.Duration) bool {
+	if a.InternetAvailable(ctx) {
+		return true
+	}
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if waitCtx(ctx, 3*time.Second) != nil {
+			return false
+		}
+		if a.InternetAvailable(ctx) {
+			return true
+		}
+	}
+	return false
 }
 
 // InternetAvailable checks the physical uplink (bypassing the tunnel).

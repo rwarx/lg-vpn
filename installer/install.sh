@@ -89,6 +89,18 @@ if [ -d "$INITD" ]; then
     say "Установка автозапуска: $INITD/lgvpn"
     cp -f "$SELF_DIR/init.d-lgvpn" "$INITD/lgvpn" || fail "не удалось установить автозапуск"
     chmod 755 "$INITD/lgvpn" 2>/dev/null || true
+    if [ ! -x "$INITD/lgvpn" ]; then
+      fail "хук автозапуска $INITD/lgvpn не исполняемый"
+    fi
+    if [ -f /var/lib/webosbrew/startup.sh ]; then
+      echo "    Цепочка автозапуска: /var/lib/webosbrew/startup.sh → init.d/lgvpn"
+    else
+      echo "ВНИМАНИЕ: /var/lib/webosbrew/startup.sh не найден — автозапуск может не сработать." >&2
+      echo "          Установите Homebrew Channel и перезагрузите телевизор." >&2
+    fi
+    if [ -f /mnt/lg/cmn_data/wam/extra_conf.sh ]; then
+      echo "    WAM-хук начальной загрузки: /mnt/lg/cmn_data/wam/extra_conf.sh"
+    fi
   else
     echo "ВНИМАНИЕ: рядом с install.sh нет init.d-lgvpn — автозапуск не установлен." >&2
   fi

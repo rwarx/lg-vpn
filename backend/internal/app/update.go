@@ -41,6 +41,9 @@ const (
 	assetSums = "SHA256SUMS"
 	assetDaem = "lgvpnd"
 	assetCfg  = "lgvpncfg"
+	assetCtl  = "lgvpnctl"
+	assetSup  = "lgvpn-supervisor"
+	assetBoot = "init.d-lgvpn"
 )
 
 var (
@@ -471,7 +474,7 @@ func (a *App) InstallUpdate(ctx context.Context) error {
 		path string
 	}
 	var optional []pendingAsset
-	for _, name := range []string{assetDaem, assetCfg} {
+	for _, name := range []string{assetDaem, assetCfg, assetCtl, assetSup, assetBoot} {
 		p, derr := download(name, 32<<20)
 		if derr != nil {
 			if errors.Is(derr, errAssetMissing) {
@@ -533,6 +536,23 @@ func (a *App) InstallUpdate(ctx context.Context) error {
 		a.mutateUpdate(func(m *store.UpdateMeta) {
 			m.Progress = "обновление службы"
 		})
+		if oa.name == assetBoot {
+			// Keep the boot hook in sync with the release, but only where
+			// Homebrew exists; never overwrite another RootMyTV hook.
+			if _, serr := os.Stat("/var/lib/webosbrew"); serr != nil {
+				a.Log.Infof("обновление: /var/lib/webosbrew отсутствует, хук автозапуска не обновляется")
+				continue
+			}
+			initd := "/var/lib/webosbrew/init.d"
+			if err := os.MkdirAll(initd, 0o755); err != nil {
+				a.Log.Warnf("обновление: каталог автозапуска: %v", err)
+				continue
+			}
+			if err := installBootHook(oa.path, filepath.Join(initd, "lgvpn")); err != nil {
+				a.Log.Warnf("обновление: хук автозапуска: %v", err)
+			}
+			continue
+		}
 		dst := filepath.Join(binDir, oa.name)
 		if err := replaceBinary(oa.path, dst); err != nil {
 			return fail(fmt.Errorf("%s: %w", oa.name, err))
@@ -717,6 +737,54 @@ func replaceBinary(src, dst string) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	return nil
+}
+
+// installBootHook atomically replaces a run-parts boot hook. Unlike
+// replaceBinary it leaves no <name>.prev copy next to the hook: run-parts
+// would execute every executable file in init.d, including the backup.
+func installBootHook(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return errors.New("пустой файл")
+	}
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".lgvpn-boot-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o755); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 

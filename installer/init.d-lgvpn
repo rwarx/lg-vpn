@@ -9,12 +9,29 @@ BASE=/var/lib/lgvpn
 LOG="$BASE/logs/boot.log"
 
 mkdir -p "$BASE/logs" 2>/dev/null || true
-echo "$(date) boot hook: start requested" >> "$LOG" 2>/dev/null || true
+echo "$(date) boot hook: start requested (boot $(cat /proc/sys/kernel/random/boot_id 2>/dev/null))" >> "$LOG" 2>/dev/null || true
 
 if [ ! -x "$BASE/bin/lgvpnctl" ]; then
   echo "$(date) boot hook: lgvpnctl missing" >> "$LOG" 2>/dev/null || true
   exit 0
 fi
 
-"$BASE/bin/lgvpnctl" start >> "$LOG" 2>&1
+out=$("$BASE/bin/lgvpnctl" start 2>&1)
+rc=$?
+echo "$(date) boot hook: lgvpnctl start rc=$rc ${out}" >> "$LOG" 2>/dev/null || true
+
+# Give the daemon a moment to bind the API; if it did not come up, try once
+# more (e.g. transient filesystem/network state right after power-on).
+i=0
+while [ "$i" -lt 6 ]; do
+  if "$BASE/bin/lgvpnctl" status >/dev/null 2>&1; then
+    echo "$(date) boot hook: service running" >> "$LOG" 2>/dev/null || true
+    exit 0
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+
+echo "$(date) boot hook: service not running after first start, retrying" >> "$LOG" 2>/dev/null || true
+"$BASE/bin/lgvpnctl" start >> "$LOG" 2>&1 || true
 exit 0

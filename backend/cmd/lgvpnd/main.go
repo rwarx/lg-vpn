@@ -207,6 +207,17 @@ func doStart(dir string) int {
 		fmt.Println("служба уже работает")
 		return 0
 	}
+	// A live supervisor may be between daemon restarts. Give it time to
+	// bring lgvpnd up instead of spawning a competing supervisor.
+	if pidHasCmdline(readPID(filepath.Join(dir, "supervisor.pid")), "lgvpn-supervisor") {
+		for i := 0; i < 30; i++ {
+			if pidHasCmdline(readPID(filepath.Join(dir, "lgvpnd.pid")), "lgvpnd") {
+				fmt.Println("служба уже работает")
+				return 0
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
 	script := filepath.Join(dir, "bin", "lgvpn-supervisor")
 	if _, err := os.Stat(script); err != nil {
 		fmt.Fprintf(os.Stderr, "не найден супервизор %s\n", script)
@@ -286,4 +297,3 @@ func waitGone(pid int, d time.Duration) {
 		time.Sleep(150 * time.Millisecond)
 	}
 }
-

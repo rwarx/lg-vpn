@@ -10,9 +10,19 @@ BASE=${LGVPN_BASE:-/var/lib/lgvpn}
 BIN="$BASE/bin/lgvpnd"
 STOP="$BASE/stop"
 PIDFILE="$BASE/supervisor.pid"
+LOCK="$BASE/supervisor.lock"
 LOG="$BASE/logs/supervisor.log"
 
 mkdir -p "$BASE/logs"
+
+# Single-instance guard: a second supervisor (boot hook racing with a manual
+# start, stale PID, update restart) must exit instead of spawning a duplicate
+# daemon loop. flock is released by the kernel even after a crash/power loss.
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "$(date) supervisor: already running, exiting" >> "$LOG"
+  exit 0
+fi
 
 # Keep the supervisor log bounded even if the daemon dies in a loop.
 if [ -f "$LOG" ]; then
@@ -44,7 +54,7 @@ while :; do
     continue
   fi
 
-  "$BIN" -run >> "$LOG" 2>&1 &
+  "$BIN" -run >> "$LOG" 2>&1 9>&- &
   child=$!
   wait "$child"
   code=$?
