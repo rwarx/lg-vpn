@@ -113,7 +113,7 @@ sh install.sh
 
 ```
 dist/
-├── LG-VPN.ipk              приложение (com.lgvpn.app 0.2.1)
+├── LG-VPN.ipk              приложение (com.lgvpn.app 0.2.2)
 ├── install.sh              установка службы
 ├── uninstall.sh            удаление службы (с восстановлением сети)
 ├── rollback.sh             аварийный откат сети

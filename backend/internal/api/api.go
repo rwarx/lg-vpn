@@ -190,11 +190,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 //
 // The API listens on loopback only; the token keeps remote web pages out. A
 // page loaded from the internet always sends its own Origin, which is refused
-// here. The TV app is loaded from file:// (Origin "null") or localhost.
+// here. The TV app is loaded from file:// (webOS may send Origin
+// "file://com.lgvpn.app" or "null") or localhost.
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	setCORS(w)
 	origin := r.Header.Get("Origin")
-	ok := origin == "" || origin == "null" || origin == "file://" ||
+	ok := origin == "" || origin == "null" || strings.HasPrefix(origin, "file://") ||
 		strings.HasPrefix(origin, "http://localhost") ||
 		strings.HasPrefix(origin, "http://127.0.0.1")
 	if !ok {

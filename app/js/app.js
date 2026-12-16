@@ -983,14 +983,10 @@
 
     checkHealth(function (alive) {
       if (alive) {
-        showBanner('Служба работает, но приложение не получило ключ доступа. Перезапустите приложение или проверьте Homebrew Channel.', 'Повторить', function () {
+        showBanner('Служба работает, но приложение не получило ключ доступа. Перезапустите приложение или проверьте журнал службы.', 'Повторить', function () {
           Bridge.resetToken();
           poll();
         });
-        return;
-      }
-      if (state.offlineReason === 'token') {
-        showBanner('Нет доступа к Homebrew Channel: без него приложение не может управлять службой.', 'Повторить', function () { poll(); });
         return;
       }
       showBanner('Служба LG VPN не запущена. Она должна стартовать автоматически при включении телевизора.', 'Запустить', startService);
