@@ -577,10 +577,39 @@ func cleanUpdateParts(dir string) {
 
 // runLunaInstall asks webOS to install the IPK over the existing app and
 // waits for the install service to report a terminal state.
+//
+// The verified IPK is staged in /tmp with world-readable permissions because
+// appInstallService may run as an unprivileged user that cannot traverse the
+// private state directory. The staged copy is removed afterwards.
 func runLunaInstall(ctx context.Context, ipkPath string) error {
+	data, err := os.ReadFile(ipkPath)
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return errors.New("пустой IPK")
+	}
+	staged, err := os.CreateTemp("/tmp", "lgvpn-update-*.ipk")
+	if err != nil {
+		return err
+	}
+	stagedPath := staged.Name()
+	defer os.Remove(stagedPath)
+	if _, err := staged.Write(data); err != nil {
+		staged.Close()
+		return err
+	}
+	if err := staged.Chmod(0o644); err != nil {
+		staged.Close()
+		return err
+	}
+	if err := staged.Close(); err != nil {
+		return err
+	}
+
 	payload, err := json.Marshal(map[string]any{
 		"id":        appID,
-		"ipkUrl":    ipkPath,
+		"ipkUrl":    stagedPath,
 		"subscribe": true,
 	})
 	if err != nil {

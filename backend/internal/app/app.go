@@ -622,15 +622,49 @@ func (a *App) connectLocked(ctx context.Context, cfgPath string) error {
 		return fmt.Errorf("маршрутизация не применена: %w", err)
 	}
 
-	// Prove that user traffic actually leaves through the tunnel.
-	if err := a.healthCheck(ctx); err != nil {
+	// Prove that user traffic actually leaves through the tunnel. sing-box
+	// notices the new default route asynchronously and may reset in-flight
+	// connections once while switching its idea of the default interface, so
+	// let it settle and retry a transient failure before blaming the server.
+	if err := waitCtx(ctx, 1500*time.Millisecond); err != nil {
+		a.Net.Restore(ctx)
+		_ = a.Net.ClearSnapshot()
+		_ = a.Eng.Stop(ctx)
+		return err
+	}
+	var herr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if herr = a.healthCheck(ctx); herr == nil {
+			break
+		}
+		a.Log.Warnf("проверка туннеля: попытка %d/3: %v", attempt+1, herr)
+		if attempt < 2 {
+			if err := waitCtx(ctx, 1200*time.Millisecond); err != nil {
+				herr = err
+				break
+			}
+		}
+	}
+	if herr != nil {
 		a.markNodeCooldown(a.currentNodeID(), 10*time.Minute)
 		a.Net.Restore(ctx)
 		_ = a.Net.ClearSnapshot()
 		_ = a.Eng.Stop(ctx)
-		return fmt.Errorf("туннель не пропускает трафик: %w", err)
+		return fmt.Errorf("туннель не пропускает трафик: %w", herr)
 	}
 	return nil
+}
+
+// waitCtx sleeps for d or until ctx is cancelled.
+func waitCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // currentNodeID returns the node selected by prepareConfig.
