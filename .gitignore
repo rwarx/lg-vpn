@@ -1,0 +1,28 @@
+# Build outputs and vendored/upstream trees
+/build/
+/engine/
+/dist/
+*.7z
+*.ipk
+__pycache__/
+*.pyc
+
+# Local device helpers and debugging scripts (may contain TV secrets)
+/scripts/fix_hwid.sh
+/scripts/tv.py
+/scripts/auto_connect.sh
+/scripts/check_state.sh
+/scripts/connect_check.sh
+/scripts/diag_log.sh
+/scripts/hb_acl.sh
+/scripts/hb_exec_test.sh
+/scripts/list_nodes.sh
+/scripts/select_connect.sh
+/scripts/status_short.sh
+/scripts/token_check.sh
+
+# Local state / secrets
+.env
+*.token
+*.pem
+*.key

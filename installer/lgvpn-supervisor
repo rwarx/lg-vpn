@@ -1,0 +1,62 @@
+#!/bin/sh
+# LG VPN supervisor.
+#
+# Keeps exactly one lgvpnd process alive. Homebrew Channel runs this at boot
+# through /var/lib/webosbrew/init.d/lgvpn; the daemon itself never relies on
+# the TV UI being open.
+set -u
+
+BASE=${LGVPN_BASE:-/var/lib/lgvpn}
+BIN="$BASE/bin/lgvpnd"
+STOP="$BASE/stop"
+PIDFILE="$BASE/supervisor.pid"
+LOG="$BASE/logs/supervisor.log"
+
+mkdir -p "$BASE/logs"
+
+# Keep the supervisor log bounded even if the daemon dies in a loop.
+if [ -f "$LOG" ]; then
+  size=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+  if [ "$size" -gt 131072 ] 2>/dev/null; then
+    mv -f "$LOG" "$LOG.1" 2>/dev/null || true
+  fi
+fi
+
+echo $$ > "$PIDFILE"
+
+child=""
+cleanup() {
+  if [ -n "$child" ]; then
+    kill "$child" 2>/dev/null || true
+  fi
+  rm -f "$PIDFILE"
+  exit 0
+}
+trap cleanup TERM INT HUP
+
+while :; do
+  if [ -f "$STOP" ]; then
+    break
+  fi
+  if [ ! -x "$BIN" ]; then
+    echo "$(date) supervisor: $BIN is missing or not executable" >> "$LOG"
+    sleep 10
+    continue
+  fi
+
+  "$BIN" -run >> "$LOG" 2>&1 &
+  child=$!
+  wait "$child"
+  code=$?
+  child=""
+
+  if [ -f "$STOP" ]; then
+    break
+  fi
+
+  echo "$(date) supervisor: lgvpnd exited with code $code, restarting in 3s" >> "$LOG"
+  # A crash loop must not melt the TV CPU.
+  sleep 3
+done
+
+rm -f "$PIDFILE"

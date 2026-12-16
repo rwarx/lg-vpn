@@ -1,0 +1,13 @@
+{
+  "id": "com.lgvpn.app",
+  "version": "0.2.0",
+  "vendor": "LG VPN",
+  "type": "web",
+  "main": "index.html",
+  "title": "LG VPN",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#0b0e13",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": false
+}

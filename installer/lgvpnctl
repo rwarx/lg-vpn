@@ -1,0 +1,109 @@
+#!/bin/sh
+# lgvpnctl — fixed control surface for the LG VPN service.
+#
+# Only these subcommands exist. Nothing here accepts free-form input from the
+# UI: the web app calls one of these fixed command lines.
+set -u
+
+BASE=${LGVPN_BASE:-/var/lib/lgvpn}
+BIN="$BASE/bin/lgvpnd"
+ENGINE="$BASE/bin/sing-box"
+PIDFILE="$BASE/lgvpnd.pid"
+SUPPID="$BASE/supervisor.pid"
+
+alive_pid() {
+  [ -n "${1:-}" ] || return 1
+  kill -0 "$1" 2>/dev/null
+}
+
+service_pid() {
+  [ -f "$PIDFILE" ] || return 1
+  pid=$(cat "$PIDFILE" 2>/dev/null)
+  alive_pid "$pid" || return 1
+  # After a power loss the PID may be reused by an unrelated process: only a
+  # real lgvpnd counts.
+  grep -q 'lgvpnd' "/proc/$pid/cmdline" 2>/dev/null || return 1
+  echo "$pid"
+}
+
+cmd=${1:-status}
+
+case "$cmd" in
+  start)
+    if service_pid >/dev/null; then
+      echo "lgvpn: already running"
+      exit 0
+    fi
+    rm -f "$PIDFILE" "$BASE/stop"
+    [ -x "$BIN" ] || { echo "lgvpn: $BIN not found"; exit 1; }
+    "$BIN" -start
+    ;;
+
+  stop)
+    [ -x "$BIN" ] || { echo "lgvpn: $BIN not found"; exit 1; }
+    "$BIN" -stop
+    ;;
+
+  restart)
+    [ -x "$BIN" ] || { echo "lgvpn: $BIN not found"; exit 1; }
+    "$BIN" -stop || true
+    sleep 1
+    rm -f "$BASE/stop"
+    "$BIN" -start
+    ;;
+
+  status)
+    if pid=$(service_pid); then
+      echo "lgvpn: running (pid $pid)"
+      [ -f "$SUPPID" ] && echo "supervisor: pid $(cat "$SUPPID" 2>/dev/null)"
+      exit 0
+    fi
+    echo "lgvpn: stopped"
+    exit 3
+    ;;
+
+  rollback)
+    [ -x "$BIN" ] || { echo "lgvpn: $BIN not found"; exit 1; }
+    "$BIN" -rollback
+    ;;
+
+  logs)
+    lines=${2:-80}
+    case "$lines" in
+      ''|*[!0-9]*) lines=80 ;;
+    esac
+    for f in "$BASE/logs/service.log" "$BASE/logs/supervisor.log" "$BASE/logs/engine.log"; do
+      [ -f "$f" ] || continue
+      echo "=== $f ==="
+      tail -n "$lines" "$f"
+    done
+    ;;
+
+  doctor)
+    echo "lgvpn doctor"
+    echo "------------"
+    echo "date:      $(date)"
+    echo "kernel:    $(uname -sr)"
+    echo "machine:   $(uname -m)"
+    echo "base:      $BASE"
+    if [ -x "$BIN" ]; then echo "lgvpnd:    $("$BIN" -version 2>&1)"; else echo "lgvpnd:    MISSING"; fi
+    if [ -x "$ENGINE" ]; then echo "engine:    $("$ENGINE" version 2>&1 | head -n 1)"; else echo "engine:    MISSING"; fi
+    if pid=$(service_pid); then echo "service:   running (pid $pid)"; else echo "service:   stopped"; fi
+    [ -c /dev/net/tun ] && echo "tun:       /dev/net/tun present" || echo "tun:       /dev/net/tun MISSING"
+    [ -d /sys/class/net/tun0 ] && echo "tun0:      exists" || echo "tun0:      absent"
+    resolv_n=$(grep -c 'managed by lgvpn' /etc/resolv.conf 2>/dev/null)
+    [ -n "$resolv_n" ] || resolv_n=0
+    echo "resolv:    $resolv_n lgvpn line(s)"
+    echo "snapshot:  $([ -f "$BASE/netstate.json" ] && echo present || echo absent)"
+    echo "init.d:    $([ -x /var/lib/webosbrew/init.d/lgvpn ] && echo installed || echo missing)"
+    echo "routes:"
+    ip route show default 2>/dev/null || true
+    echo "rules:"
+    ip rule show 2>/dev/null | head -n 12 || echo "ip rule unsupported"
+    ;;
+
+  *)
+    echo "usage: lgvpnctl {start|stop|restart|status|rollback|logs [n]|doctor}"
+    exit 2
+    ;;
+esac

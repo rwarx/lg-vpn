@@ -1,0 +1,20 @@
+#!/bin/sh
+# Homebrew Channel boot hook: /var/lib/webosbrew/init.d/lgvpn
+#
+# Runs at boot, long before any app is opened. Homebrew Channel executes every
+# executable file in init.d; this one only delegates to the fixed control tool.
+# lgvpnctl checks that the PID in lgvpnd.pid is really the daemon, so a stale
+# PID file after power loss can never block autostart.
+BASE=/var/lib/lgvpn
+LOG="$BASE/logs/boot.log"
+
+mkdir -p "$BASE/logs" 2>/dev/null || true
+echo "$(date) boot hook: start requested" >> "$LOG" 2>/dev/null || true
+
+if [ ! -x "$BASE/bin/lgvpnctl" ]; then
+  echo "$(date) boot hook: lgvpnctl missing" >> "$LOG" 2>/dev/null || true
+  exit 0
+fi
+
+"$BASE/bin/lgvpnctl" start >> "$LOG" 2>&1
+exit 0
