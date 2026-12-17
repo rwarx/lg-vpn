@@ -151,9 +151,9 @@ func (a *App) Status() Status {
 			Checked:     n.Checked,
 			Valid:       n.Valid,
 			Active:      n.ID == st.NodeID,
-			Protocol:    "VLESS",
+			Protocol:    n.ProtocolLabel(),
 			Security:    securityLabel(n.Security),
-			Transport:   n.Network,
+			Transport:   n.TransportLabel(),
 			LastError:   n.LastError,
 		})
 	}

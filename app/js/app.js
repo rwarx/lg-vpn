@@ -46,7 +46,17 @@
     startPending: false,
     keyboardReturnKey: '',
     lastError: '',
-    restartUntil: 0
+    restartUntil: 0,
+    pairingOpen: false,
+    pairingLoading: false,
+    pairingData: null,
+    pairingURL: '',
+    pairingError: '',
+    pairingTimer: null,
+    pairingInFlight: false,
+    pairingCancelInFlight: false,
+    pairingNotified: '',
+    pairingQRSig: ''
   };
 
   var SCREEN_META = {
@@ -441,18 +451,18 @@
 
   function renderHome(st, v, sub, settings) {
     var node = activeNode(st);
-    var flag = $('home-flag');
     if (node) {
-      var code = node.country_code || '——';
-      setText('home-flag', code);
+      setText('home-flag', node.country_code || '——');
       setText('home-server', node.name || 'Сервер');
-      setText('home-server-meta', fmtEndpoint(node.host, node.port) + ' · ' + (node.security || '—') + ' · ' + (node.transport || '—').toUpperCase());
+      var proto = node.protocol || '—';
+      var transport = node.transport ? String(node.transport).toUpperCase() : '—';
+      var security = node.security && node.security !== '—' ? (' · ' + node.security) : '';
+      setText('home-server-meta', proto + ' · ' + transport + security + ' · ' + fmtEndpoint(node.host, node.port));
       var latEl = $('home-lat');
       if (latEl) {
         latEl.textContent = node.latency_ms > 0 ? (node.latency_ms + ' мс') : (node.checked ? 'нет ответа' : '—');
         latEl.className = 'lat ' + (node.latency_ms > 0 ? (node.latency_ms < 250 ? '' : 'bad') : (node.checked ? 'bad' : 'unknown'));
       }
-      if (flag) { flag.className = 'flag'; }
     } else {
       setText('home-flag', '—');
       setText('home-server', 'Сервер не выбран');
@@ -462,49 +472,20 @@
       if (l) { l.className = 'lat unknown'; }
     }
 
-    setText('home-proto', node ? ('VLESS · ' + (node.security || '—')) : '—');
-    setText('home-mode', v.mode === 'auto' ? 'Автоматический' : 'Ручной');
     setText('home-ip', v.external_ip || (v.state === 'connected' ? 'определяется…' : '—'));
-    setText('home-uptime', v.state === 'connected' ? fmtDuration(st.service ? st.service.engine_uptime_sec : 0) : '—');
 
+    var subState = 'Не настроена';
+    if (sub.configured) {
+      if (sub.error) { subState = 'Ошибка обновления'; }
+      else if (sub.refreshing) { subState = 'Обновляется…'; }
+      else if (sub.status === 'ok') { subState = 'Активна'; }
+      else if (sub.status === 'never') { subState = 'Ещё не обновлялась'; }
+      else { subState = 'Настроена'; }
+    }
+    setText('home-sub-state', subState);
     setText('home-nodes', String(sub.node_count || 0));
     setText('home-updated', sub.last_success ? fmtAgo(sub.last_success) : '—');
     setText('home-next', sub.next_refresh ? fmtIn(sub.next_refresh) : '—');
-    setText('home-expire', sub.expire ? fmtDate(sub.expire) : '—');
-
-    var used = sub.traffic_used || 0;
-    var total = sub.traffic_total || 0;
-    setText('home-traffic-used', sub.expired ? 'срок истёк' : (fmtBytes(used) + ' использовано'));
-    setText('home-traffic-total', total > 0 ? ('из ' + fmtBytes(total)) : 'лимит не указан');
-    var pct = total > 0 ? Math.min(100, Math.round(used / total * 100)) : 0;
-    var meter = $('home-meter');
-    if (meter) {
-      meter.className = 'meter' + (pct > 90 ? ' warn' : '');
-      meter.firstChild.style.width = pct + '%';
-    }
-    setText('home-traffic-note', total > 0 ? ('Использовано ' + pct + '% трафика подписки.') : 'Сервер подписки не сообщил лимит трафика.');
-
-    var dnsTunnel = settings.dns_mode === 'tunnel';
-    var dnsEl = $('home-dns');
-    if (dnsEl) {
-      dnsEl.textContent = dnsTunnel ? 'Через VPN' : 'Системный';
-      dnsEl.className = 'pillar-value' + (dnsTunnel ? ' ok' : ' warn');
-    }
-    setText('home-dns-note', dnsTunnel ? 'Запросы уходят внутрь туннеля, без утечек.' : 'Используются DNS-серверы, выданные провайдером.');
-
-    var v6El = $('home-ipv6');
-    if (v6El) {
-      v6El.textContent = settings.block_ipv6 ? 'Заблокирован' : 'Разрешён';
-      v6El.className = 'pillar-value' + (settings.block_ipv6 ? ' ok' : ' warn');
-    }
-    setText('home-ipv6-note', settings.block_ipv6 ? 'IPv6 не может обойти туннель.' : 'IPv6 идёт напрямую — возможны утечки.');
-
-    var ksEl = $('home-ks');
-    if (ksEl) {
-      ksEl.textContent = settings.kill_switch ? 'Включён' : 'Выключен';
-      ksEl.className = 'pillar-value' + (settings.kill_switch ? '' : '');
-    }
-    setText('home-ks-note', settings.kill_switch ? 'При обрыве туннеля интернет блокируется.' : 'При обрыве интернет продолжит работать напрямую.');
   }
 
   function renderServers(st, v, settings) {
@@ -543,7 +524,7 @@
     autoRow.className = 'node auto-row focusable' + (auto ? ' active' : '');
     autoRow.setAttribute('data-fkey', 'srv:auto-row');
     autoRow.innerHTML =
-      '<div class="flag" style="background:rgba(61,220,151,.16);border-color:rgba(61,220,151,.4);color:#8cf0c4">A</div>' +
+      '<div class="flag">A</div>' +
       '<div class="node-main"><div class="node-name">Автоматический выбор</div>' +
       '<div class="node-sub">самый быстрый сервер из списка</div></div>' +
       '<div class="node-right"><div class="node-lat ' + (auto ? 'ok' : 'muted') + '">' + (auto ? 'включён' : 'не выбран') + '</div></div>';
@@ -564,7 +545,7 @@
       var latCls = latencyClass(node);
       var mark = node.id === activeID ? 'Активен' : (node.valid ? '' : 'Не поддерживается');
       var title = escapeHtml(node.name || 'Сервер');
-      var metaBits = [fmtEndpoint(node.host, node.port), node.security || '—', String(node.transport || 'tcp').toUpperCase()];
+      var metaBits = [node.protocol || '—', fmtEndpoint(node.host, node.port), node.security || '—', String(node.transport || 'TCP').toUpperCase()];
       if (node.last_error && !node.valid) { metaBits.push(node.last_error); }
 
       row.innerHTML =
@@ -620,7 +601,7 @@
     setText('sub-result-note', sub.error || (sub.status === 'never' ? 'Подписка ещё ни разу не обновлялась.' : 'Ошибок нет.'));
     setText('sub-nodes', String(sub.node_count || 0));
     setText('sub-rejected', String(sub.rejected || 0));
-    setText('sub-format', sub.base64 ? 'Base64' : 'Открытый текст');
+    setText('sub-format', sub.base64 ? 'Base64 / Base64URL' : 'Открытый текст или JSON');
 
     var errBox = $('sub-error');
     if (errBox) {
@@ -1192,10 +1173,362 @@
     });
   }
 
+  /* ---------------------------------------------------------- phone pairing */
+
+  function stopPairingTimer() {
+    if (state.pairingTimer) {
+      global.clearTimeout(state.pairingTimer);
+      state.pairingTimer = null;
+    }
+  }
+
+  function schedulePairingPoll(ms) {
+    stopPairingTimer();
+    if (!state.pairingOpen) { return; }
+    state.pairingTimer = global.setTimeout(pollPairing, ms);
+  }
+
+  function clearPairingQR() {
+    var cv = $('pairing-qr');
+    if (cv && cv.getContext) {
+      cv.width = 1;
+      cv.height = 1;
+    }
+    state.pairingQRSig = '';
+  }
+
+  function setPairingButton(id, visible, label) {
+    var b = $(id);
+    if (!b) { return; }
+    b.style.display = visible ? '' : 'none';
+    if (label) { b.textContent = label; }
+  }
+
+  function formatCountdown(sec) {
+    sec = Math.max(0, sec);
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return m + ':' + (s < 10 ? '0' + s : '' + s);
+  }
+
+  function renderPairing() {
+    if (!state.pairingOpen) { return; }
+    var data = state.pairingData;
+    var status = data ? data.status : '';
+    var error = state.pairingError || (data && data.error) || '';
+    var wrap = $('pairing-qr-wrap');
+    var cv = $('pairing-qr');
+    var ph = $('pairing-qr-placeholder');
+    var statusEl = $('pairing-status');
+    var timerEl = $('pairing-timer');
+    var urlEl = $('pairing-url');
+    var errEl = $('pairing-error');
+    var hintEl = $('pairing-hint');
+    var showQR = false;
+    var placeholder = '—';
+    var statusText = '';
+    var timerText = '';
+    var urlText = '';
+    var errorText = '';
+    var hintText = 'Отсканируйте код камерой телефона или откройте ссылку в той же Wi-Fi сети.';
+    var newVisible = false, cancelVisible = false, closeVisible = false;
+    var newLabel = 'Новый код';
+    var closeLabel = 'Закрыть';
+
+    if (state.pairingLoading) {
+      placeholder = 'Создаю код…';
+      statusText = 'Создаю одноразовый код…';
+      statusEl.className = 'pairing-status';
+    } else if (!data) {
+      placeholder = '—';
+      statusText = 'Не удалось открыть импорт';
+      statusEl.className = 'pairing-status bad';
+      errorText = state.pairingError || 'Служба LG VPN не ответила.';
+      newVisible = true;
+      newLabel = 'Повторить';
+      closeVisible = true;
+      hintText = 'Проверьте, что телевизор подключён к локальной сети.';
+    } else if (status === 'pending') {
+      if (state.pairingCancelInFlight) {
+        placeholder = '—';
+        statusText = 'Отменяю код…';
+        statusEl.className = 'pairing-status';
+      } else if (state.pairingURL) {
+        showQR = true;
+        statusText = 'Ожидаю ссылку с телефона…';
+        statusEl.className = 'pairing-status';
+        urlText = state.pairingURL;
+        var rem = 0;
+        if (data.deadline) {
+          rem = Math.ceil((data.deadline - Date.now()) / 1000);
+        } else if (data.expires_in_sec > 0) {
+          rem = data.expires_in_sec;
+        }
+        timerText = 'Код действует ещё ' + formatCountdown(rem);
+        if (state.pairingError) { errorText = state.pairingError; }
+        newVisible = true;
+        cancelVisible = true;
+      } else {
+        placeholder = '—';
+        statusText = 'Код не получен';
+        statusEl.className = 'pairing-status bad';
+        errorText = 'Создайте новый код, чтобы продолжить импорт.';
+        newVisible = true;
+        closeVisible = true;
+      }
+    } else if (status === 'importing') {
+      placeholder = 'Код принят';
+      statusText = 'Телевизор проверяет подписку…';
+      statusEl.className = 'pairing-status';
+      hintText = 'Это может занять до нескольких минут. Дождитесь завершения проверки.';
+    } else if (status === 'success') {
+      placeholder = 'ГОТОВО';
+      statusText = 'Подписка импортирована';
+      statusEl.className = 'pairing-status ok';
+      hintText = 'Серверы и состояние обновлены. Страницу на телефоне можно закрыть.';
+      closeVisible = true;
+      closeLabel = 'Готово';
+    } else if (status === 'error') {
+      placeholder = '—';
+      statusText = 'Не удалось импортировать подписку';
+      statusEl.className = 'pairing-status bad';
+      errorText = data.error || 'Ошибка импорта.';
+      hintText = 'Прежняя подписка и настройки на телевизоре не изменены.';
+      newVisible = true;
+      closeVisible = true;
+    } else if (status === 'expired') {
+      placeholder = '—';
+      statusText = 'Срок действия кода истёк';
+      statusEl.className = 'pairing-status bad';
+      errorText = 'Создайте новый код, чтобы продолжить импорт с телефона.';
+      newVisible = true;
+      closeVisible = true;
+    } else if (status === 'cancelled') {
+      placeholder = '—';
+      statusText = 'Импорт с телефона отменён';
+      statusEl.className = 'pairing-status';
+      newVisible = true;
+      closeVisible = true;
+    } else {
+      placeholder = '—';
+      statusText = status ? ('Состояние сессии: ' + status) : 'Нет данных о сессии';
+      statusEl.className = 'pairing-status';
+      newVisible = true;
+      closeVisible = true;
+    }
+
+    if (statusEl) { statusEl.textContent = statusText; }
+    if (timerEl) { timerEl.textContent = timerText; }
+    if (urlEl) {
+      urlEl.textContent = urlText;
+      urlEl.style.display = urlText ? '' : 'none';
+    }
+    if (errEl) {
+      errEl.textContent = errorText;
+      errEl.style.display = errorText ? '' : 'none';
+    }
+    if (hintEl) { hintEl.textContent = hintText; }
+    if (ph) {
+      ph.textContent = placeholder;
+      ph.style.display = showQR ? 'none' : '';
+    }
+    if (wrap) { wrap.className = 'pairing-qr-wrap' + (showQR ? '' : ' no-qr'); }
+    if (cv) {
+      if (showQR) {
+        cv.style.display = '';
+        var drawError = '';
+        if (state.pairingQRSig !== state.pairingURL) {
+          clearPairingQR();
+          try {
+            if (global.LGQR && global.LGQR.draw(cv, state.pairingURL, 340)) {
+              state.pairingQRSig = state.pairingURL;
+            } else {
+              drawError = 'QR-код недоступен — откройте ссылку вручную.';
+            }
+          } catch (e) {
+            drawError = 'QR-код недоступен — откройте ссылку вручную.';
+          }
+        }
+        if (drawError && errEl) {
+          errEl.textContent = drawError;
+          errEl.style.display = '';
+        }
+      } else {
+        cv.style.display = 'none';
+        if (state.pairingQRSig) { clearPairingQR(); }
+      }
+    }
+    setPairingButton('pairing-new', newVisible, newLabel);
+    setPairingButton('pairing-cancel', cancelVisible, 'Отмена');
+    setPairingButton('pairing-close', closeVisible, closeLabel);
+    setText('pairing-title', status === 'importing' ? 'Проверка подписки' : (status === 'success' ? 'Импорт завершён' : 'Импорт с телефона'));
+
+    Focus.refresh();
+    if (!Focus.current()) { Focus.first(); }
+  }
+
+  function openPairing() {
+    if (state.pairingOpen) { return; }
+    state.pairingOpen = true;
+    state.pairingLoading = true;
+    state.pairingData = null;
+    state.pairingURL = '';
+    state.pairingError = '';
+    state.pairingCancelInFlight = false;
+    state.pairingInFlight = false;
+    stopPairingTimer();
+    clearPairingQR();
+    var ov = $('pairing-overlay');
+    if (ov) { ov.className = 'overlay'; }
+    Focus.setScope(ov);
+    renderPairing();
+    startPairing(false);
+  }
+
+  function closePairing() {
+    if (!state.pairingOpen) { return; }
+    stopPairingTimer();
+    state.pairingOpen = false;
+    state.pairingLoading = false;
+    state.pairingData = null;
+    state.pairingURL = '';
+    state.pairingError = '';
+    state.pairingCancelInFlight = false;
+    state.pairingInFlight = false;
+    clearPairingQR();
+    var cv = $('pairing-qr');
+    if (cv) { cv.style.display = 'none'; }
+    var ov = $('pairing-overlay');
+    if (ov) { ov.className = 'overlay hidden'; }
+    Focus.setScope(null);
+    var back = Focus.byKey('sub:pair');
+    if (back) { Focus.set(back); } else { Focus.first(); }
+  }
+
+  function onPairingSuccess() {
+    state.nodesSig = '';
+    state.settingsSig = '';
+    schedulePoll(50);
+    poll();
+  }
+
+  function startPairing(force) {
+    stopPairingTimer();
+    state.pairingLoading = true;
+    state.pairingData = null;
+    state.pairingURL = '';
+    state.pairingError = '';
+    state.pairingCancelInFlight = false;
+    state.pairingInFlight = false;
+    clearPairingQR();
+    renderPairing();
+    api('POST', '/api/pairing/start', force ? { restart: true } : {}, function (err, data) {
+      if (!state.pairingOpen) { return; }
+      state.pairingLoading = false;
+      if (err) {
+        state.pairingData = null;
+        state.pairingURL = '';
+        state.pairingError = err.message || 'Не удалось создать код импорта';
+        stopPairingTimer();
+        renderPairing();
+        return;
+      }
+      if (!data || data.active === false || !data.url) {
+        state.pairingData = null;
+        state.pairingURL = '';
+        state.pairingError = 'Служба не вернула ссылку для импорта';
+        stopPairingTimer();
+        renderPairing();
+        return;
+      }
+      state.pairingData = data;
+      state.pairingURL = data.url;
+      state.pairingData.deadline = Date.now() + (data.expires_in_sec || 0) * 1000;
+      if (state.pairingNotified !== data.id) { state.pairingNotified = ''; }
+      renderPairing();
+      schedulePairingPoll(1000);
+    });
+  }
+
+  function pollPairing() {
+    if (!state.pairingOpen || state.pairingInFlight) { return; }
+    stopPairingTimer();
+    state.pairingInFlight = true;
+    api('GET', '/api/pairing/status', null, function (err, data) {
+      state.pairingInFlight = false;
+      if (!state.pairingOpen) { return; }
+      if (err) {
+        state.pairingError = err.message || 'Служба LG VPN не отвечает';
+        renderPairing();
+        schedulePairingPoll(2500);
+        return;
+      }
+      state.pairingError = '';
+      var prev = state.pairingData || {};
+      var next = data || {};
+      var id = next.id || prev.id || '';
+      if (next.status === 'pending' && next.active && id === prev.id && state.pairingURL) {
+        /* Keep the one-time URL only in memory while the session is pending. */
+      } else {
+        state.pairingURL = '';
+      }
+      if (next.expires_in_sec > 0) {
+        next.deadline = Date.now() + next.expires_in_sec * 1000;
+      } else if (id === prev.id && prev.deadline) {
+        next.deadline = prev.deadline;
+      }
+      state.pairingData = next;
+      state.pairingLoading = false;
+      if (next.status === 'success' && id && state.pairingNotified !== id) {
+        state.pairingNotified = id;
+        onPairingSuccess();
+      }
+      renderPairing();
+      if (next.status === 'pending') {
+        schedulePairingPoll(1000);
+      } else if (next.status === 'importing') {
+        schedulePairingPoll(1500);
+      } else {
+        stopPairingTimer();
+      }
+    });
+  }
+
+  function cancelPairing(closeAfter) {
+    if (!state.pairingOpen || state.pairingLoading || state.pairingCancelInFlight) { return; }
+    stopPairingTimer();
+    state.pairingCancelInFlight = true;
+    renderPairing();
+    api('POST', '/api/pairing/cancel', {}, function (err) {
+      state.pairingCancelInFlight = false;
+      if (err && err.status !== 409) {
+        toast(err.message || 'Не удалось отменить сессию импорта', 'err', 4500);
+      } else if (!err) {
+        toast('Импорт с телефона отменён', '', 2500);
+      }
+      if (closeAfter !== false) { closePairing(); }
+    });
+  }
+
+  function pairingBack() {
+    if (state.pairingLoading || state.pairingCancelInFlight) { return; }
+    var status = state.pairingData ? state.pairingData.status : '';
+    if (status === 'importing') {
+      toast('Дождитесь завершения проверки подписки', '', 2800);
+      return;
+    }
+    if (status === 'pending') {
+      cancelPairing(true);
+      return;
+    }
+    closePairing();
+  }
+
   /* ------------------------------------------------------------- navigation */
 
   function handleBack() {
     if (Keyboard.isOpen()) { Keyboard.close(); return; }
+    if (state.pairingOpen) { pairingBack(); return; }
     if (state.screen !== 'home') { setScreen('home'); return; }
     // On the home screen Back is left to the platform.
   }
@@ -1227,10 +1560,19 @@
 
     var subEdit = $('btn-sub-edit');
     if (subEdit) { subEdit.onclick = editSubscription; }
+    var subPair = $('btn-sub-pair');
+    if (subPair) { subPair.onclick = openPairing; }
     var subRefresh = $('btn-sub-refresh');
     if (subRefresh) { subRefresh.onclick = refreshSubscription; }
     var subClear = $('btn-sub-clear');
     if (subClear) { subClear.onclick = clearSubscription; }
+
+    var pairNew = $('pairing-new');
+    if (pairNew) { pairNew.onclick = function () { startPairing(true); }; }
+    var pairCancel = $('pairing-cancel');
+    if (pairCancel) { pairCancel.onclick = function () { cancelPairing(true); }; }
+    var pairClose = $('pairing-close');
+    if (pairClose) { pairClose.onclick = closePairing; }
 
     var diagInternet = $('diag-internet');
     if (diagInternet) { diagInternet.onclick = function () { diagAction('internet', ''); }; }

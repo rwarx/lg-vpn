@@ -1,0 +1,161 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #000;
+  color: #fff;
+  font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.page {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+
+.head {
+  margin-bottom: 22px;
+}
+
+.mark {
+  font-size: 12px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  color: #7a7a7a;
+  margin-bottom: 18px;
+}
+
+h1 {
+  font-size: 26px;
+  line-height: 1.2;
+  margin: 0 0 10px;
+  font-weight: 700;
+}
+
+.lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #b8b8b8;
+}
+
+.card {
+  background: #0a0a0a;
+  border: 1px solid #2e2e2e;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+
+.card-closed {
+  opacity: 0.55;
+}
+
+label {
+  display: block;
+  font-size: 13px;
+  color: #b8b8b8;
+  margin-bottom: 8px;
+}
+
+input[type="url"] {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 14px;
+  margin: 0 0 14px;
+  background: #141414;
+  border: 1px solid #2e2e2e;
+  color: #fff;
+  font-size: 16px;
+  line-height: 1.3;
+  border-radius: 0;
+  outline: none;
+  -webkit-appearance: none;
+}
+
+input[type="url"]:focus {
+  border-color: #fff;
+  background: #1c1c1c;
+}
+
+input[type="url"]:disabled {
+  color: #7a7a7a;
+}
+
+button {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  padding: 14px 18px;
+  background: #fff;
+  color: #000;
+  border: 1px solid #fff;
+  font-size: 16px;
+  font-weight: 700;
+  border-radius: 0;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+
+button:active {
+  background: #b8b8b8;
+  border-color: #b8b8b8;
+}
+
+button:disabled {
+  background: #1c1c1c;
+  color: #7a7a7a;
+  border-color: #2e2e2e;
+  cursor: default;
+}
+
+.status {
+  min-height: 22px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #b8b8b8;
+  margin-bottom: 14px;
+  word-wrap: break-word;
+}
+
+.status-busy {
+  color: #fff;
+}
+
+.status-error {
+  color: #fff;
+  border-left: 3px solid #fff;
+  padding-left: 10px;
+}
+
+.done {
+  display: none;
+  background: #0a0a0a;
+  border: 1px solid #fff;
+  padding: 20px 18px;
+  margin-bottom: 16px;
+}
+
+.done-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.done-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #b8b8b8;
+}
+
+.note {
+  margin: 18px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #7a7a7a;
+}

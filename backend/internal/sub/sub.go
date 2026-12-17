@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"lgvpn/internal/importer"
 	"lgvpn/internal/model"
 )
 
@@ -54,10 +55,7 @@ func newErr(kind ErrorKind, format string, args ...any) *Error {
 }
 
 // Reject describes a single unusable entry of a subscription.
-type Reject struct {
-	Index  int    `json:"index"`
-	Reason string `json:"reason"`
-}
+type Reject = importer.Reject
 
 // Fetcher downloads and parses subscriptions.
 type Fetcher struct {
@@ -71,6 +69,9 @@ func NewFetcher() *Fetcher {
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return errors.New("слишком много перенаправлений")
+			}
+			if req.URL.Scheme != "https" {
+				return errors.New("перенаправление на небезопасный адрес отклонено")
 			}
 			return nil
 		},
@@ -257,13 +258,13 @@ func isTimeout(err error) bool {
 }
 
 var (
-	reScheme  = regexp.MustCompile(`(?i)vless://`)
 	reSpace   = regexp.MustCompile(`\s+`)
 	reHTMLish = regexp.MustCompile(`(?is)^\s*(<!doctype|<html|<head|<body)`)
 )
 
-// DecodeBody turns a subscription body into a plain text list of URIs.
-// Both plain text and Base64 / Base64URL (padded or not) are accepted.
+// DecodeBody turns a subscription body into a plain text list of URIs or a
+// JSON document. Both plain text and Base64 / Base64URL (padded or not) are
+// accepted.
 func DecodeBody(body []byte) (text string, wasBase64 bool, err error) {
 	s := strings.TrimPrefix(string(body), "\ufeff")
 	s = strings.TrimSpace(s)
@@ -273,7 +274,7 @@ func DecodeBody(body []byte) (text string, wasBase64 bool, err error) {
 	if reHTMLish.MatchString(s) {
 		return "", false, newErr(KindHTML, "вместо подписки получена веб-страница (проверьте ссылку)")
 	}
-	if strings.Contains(strings.ToLower(s), "vless://") {
+	if importer.LooksLikePayload(s) {
 		return s, false, nil
 	}
 
@@ -285,48 +286,19 @@ func DecodeBody(body []byte) (text string, wasBase64 bool, err error) {
 	for _, enc := range candidates {
 		dec, derr := enc.DecodeString(compact)
 		if derr != nil || len(dec) == 0 {
-			// Some providers base64 a JSON or plain list with newlines; retry
-			// after removing padding characters only.
 			continue
 		}
-		out := string(dec)
-		if strings.Contains(strings.ToLower(out), "://") {
+		out := strings.TrimPrefix(string(dec), "\ufeff")
+		if importer.LooksLikePayload(out) {
 			return out, true, nil
 		}
 	}
 	return "", false, newErr(KindDecode, "не удалось декодировать подписку (ни текст, ни Base64)")
 }
 
-// Extract parses all VLESS URIs from decoded subscription text.
+// Extract parses all supported proxy URIs from decoded subscription text.
 func Extract(text string) ([]model.Node, []Reject) {
-	var nodes []model.Node
-	var rejects []Reject
-	seen := map[string]bool{}
-
-	// Splitting on the scheme (instead of regex matching the whole URI) also
-	// handles providers that concatenate URIs without separators.
-	parts := reScheme.Split(text, -1)
-	for i, part := range parts[1:] {
-		raw := strings.TrimSpace(part)
-		if j := strings.IndexAny(raw, " \t\r\n\"'<>"); j >= 0 {
-			raw = raw[:j]
-		}
-		if raw == "" {
-			continue
-		}
-		res, err := ParseVLESS("vless://" + raw)
-		if err != nil {
-			rejects = append(rejects, Reject{Index: i + 1, Reason: err.Error()})
-			continue
-		}
-		if seen[res.Node.ID] {
-			continue
-		}
-		seen[res.Node.ID] = true
-		nodes = append(nodes, res.Node)
-	}
-	SortNodes(nodes)
-	return nodes, rejects
+	return importer.Extract(text)
 }
 
 // SortNodes orders nodes by country then name for a stable UI list.
@@ -350,9 +322,9 @@ func ParseBody(body []byte) (nodes []model.Node, rejects []Reject, wasBase64 boo
 	if len(nodes) == 0 {
 		if len(rejects) > 0 {
 			return nil, rejects, enc, newErr(KindInvalid,
-				"в подписке нет валидных VLESS-серверов (отклонено: %d)", len(rejects))
+				"в подписке нет валидных серверов (отклонено: %d)", len(rejects))
 		}
-		return nil, rejects, enc, newErr(KindEmpty, "в подписке не найдено ни одного VLESS-сервера")
+		return nil, rejects, enc, newErr(KindEmpty, "в подписке не найдено ни одного поддерживаемого сервера")
 	}
 	return nodes, rejects, enc, nil
 }

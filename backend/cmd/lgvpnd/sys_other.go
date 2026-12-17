@@ -19,10 +19,10 @@ func acquireLock(path string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
-func signalList() []os.Signal { return []os.Signal{os.Interrupt} }
-func terminatePID(pid int)    {}
-func killPID(pid int)         {}
-func alivePID(pid int) bool   { return false }
+func signalList() []os.Signal        { return []os.Signal{os.Interrupt} }
+func terminatePID(pid int)           {}
+func killPID(pid int)                {}
+func alivePID(pid int) bool          { return false }
 func pidHasCmdline(int, string) bool { return false }
 
 func startDetached(name string, args ...string) error {

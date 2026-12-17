@@ -2,6 +2,7 @@ package sub
 
 import (
 	"encoding/base64"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -179,6 +180,24 @@ func TestValidateURL(t *testing.T) {
 	for _, bad := range []string{"", "http://example.com/x", "ftp://x", "https://", "javascript:alert(1)"} {
 		if err := ValidateURL(bad); err == nil {
 			t.Fatalf("bad url accepted: %q", bad)
+		}
+	}
+}
+
+func TestRedirectMustStayHTTPS(t *testing.T) {
+	f := NewFetcher()
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://example.com/next", true},
+		{"http://example.com/next", false},
+		{"ftp://example.com/next", false},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, tc.url, nil)
+		err := f.Client.CheckRedirect(req, []*http.Request{{}})
+		if (err == nil) != tc.want {
+			t.Errorf("redirect to %s: err=%v, want allowed=%v", tc.url, err, tc.want)
 		}
 	}
 }

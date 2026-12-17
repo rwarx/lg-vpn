@@ -23,15 +23,29 @@ import (
 
 	"lgvpn/internal/app"
 	"lgvpn/internal/logx"
+	"lgvpn/internal/pairing"
 	"lgvpn/internal/version"
 )
 
+// Pairing is the TV-side pairing manager used by the local UI.
+type Pairing interface {
+	Start(force bool) (pairing.View, error)
+	Status() pairing.View
+	Cancel() error
+}
+
+type pairingResponse struct {
+	OK bool `json:"ok"`
+	pairing.View
+}
+
 // Server is the loopback API server.
 type Server struct {
-	App    *app.App
-	Token  string
-	Listen string
-	Log    *logx.Logger
+	App     *app.App
+	Pairing Pairing
+	Token   string
+	Listen  string
+	Log     *logx.Logger
 
 	srv *http.Server
 }
@@ -63,6 +77,9 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/diagnostics", s.auth(s.handleDiagnostics))
 	mux.HandleFunc("/api/update/check", s.auth(s.handleUpdateCheck))
 	mux.HandleFunc("/api/update/install", s.auth(s.handleUpdateInstall))
+	mux.HandleFunc("/api/pairing/start", s.auth(s.handlePairingStart))
+	mux.HandleFunc("/api/pairing/status", s.auth(s.handlePairingStatus))
+	mux.HandleFunc("/api/pairing/cancel", s.auth(s.handlePairingCancel))
 	mux.HandleFunc("/api/token", s.handleToken)
 	mux.HandleFunc("/", s.handleRoot)
 
@@ -445,6 +462,55 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, http.StatusBadRequest, fmt.Sprintf("неизвестное действие: %s", body.Action))
 	}
+}
+
+func (s *Server) handlePairingStart(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodPost) {
+		return
+	}
+	if s.Pairing == nil {
+		fail(w, http.StatusServiceUnavailable, "импорт с телефона недоступен")
+		return
+	}
+	var body struct {
+		Restart bool `json:"restart"`
+	}
+	if err := readBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "некорректный запрос")
+		return
+	}
+	v, err := s.Pairing.Start(body.Restart)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, pairingResponse{OK: true, View: v})
+}
+
+func (s *Server) handlePairingStatus(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodGet) {
+		return
+	}
+	if s.Pairing == nil {
+		fail(w, http.StatusServiceUnavailable, "импорт с телефона недоступен")
+		return
+	}
+	writeJSON(w, http.StatusOK, pairingResponse{OK: true, View: s.Pairing.Status()})
+}
+
+func (s *Server) handlePairingCancel(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodPost) {
+		return
+	}
+	if s.Pairing == nil {
+		fail(w, http.StatusServiceUnavailable, "импорт с телефона недоступен")
+		return
+	}
+	if err := s.Pairing.Cancel(); err != nil {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, pairingResponse{OK: true, View: s.Pairing.Status()})
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {

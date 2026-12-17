@@ -45,9 +45,14 @@ type App struct {
 	Net     *netctl.Manager
 	Fetcher *sub.Fetcher
 
-	mu       sync.Mutex
-	opMu     sync.Mutex
-	updOpMu  sync.Mutex
+	mu        sync.Mutex
+	opMu      sync.Mutex
+	updOpMu   sync.Mutex
+	refreshMu sync.Mutex
+	// checkCfg allows tests to verify the transactional import pipeline
+	// without a platform-specific sing-box binary. Production code always
+	// calls the real engine.
+	checkCfg func(context.Context, string) error
 	updMu    sync.Mutex
 	settings model.Settings
 	nodes    []model.Node

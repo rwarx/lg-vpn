@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>LG VPN — импорт подписки</title>
+<link rel="stylesheet" href="{{BASE}}/p.css">
+</head>
+<body>
+<main class="page">
+  <header class="head">
+    <div class="mark">LG VPN</div>
+    <h1>Импорт подписки</h1>
+    <p class="lead">Вставьте HTTPS-ссылку на подписку. Телевизор проверит серверы и сохранит подписку только если она рабочая.</p>
+  </header>
+  <form id="form" class="card" autocomplete="off" novalidate>
+    <label for="url">Ссылка на подписку</label>
+    <input id="url" name="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Вставьте ссылку" maxlength="2048">
+    <button id="send" type="submit">Отправить на телевизор</button>
+  </form>
+  <div id="done" class="done" role="status">
+    <p class="done-title">Готово</p>
+    <p class="done-text">Подписка импортирована на телевизор. Страницу можно закрыть.</p>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <p class="note">Ссылка шифруется в браузере и передаётся только на этот телевизор по локальной сети. Не закрывайте страницу до завершения проверки. Если проверка не удалась, прежняя подписка на телевизоре остаётся без изменений.</p>
+</main>
+<script src="{{BASE}}/crypto.js"></script>
+<script src="{{BASE}}/p.js"></script>
+</body>
+</html>

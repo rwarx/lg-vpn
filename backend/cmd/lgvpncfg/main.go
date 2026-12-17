@@ -1,6 +1,7 @@
-// Command lgvpncfg is a small offline helper: it converts one vless:// URI
-// into a sing-box configuration. It is used by the on-device proof of concept
-// and by the installer's self-test.
+// Command lgvpncfg is a small offline helper: it converts one proxy URI
+// (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS or HTTP) into a
+// sing-box configuration. It is used by the on-device proof of concept and by
+// the installer's self-test.
 //
 // The URI is read from stdin (or -uri-file) so credentials never appear in the
 // process list.
@@ -11,16 +12,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
+	"lgvpn/internal/importer"
 	"lgvpn/internal/model"
 	"lgvpn/internal/sb"
-	"lgvpn/internal/sub"
 )
 
 func main() {
 	var (
 		out     = flag.String("out", "", "output file (default stdout)")
-		uriFile = flag.String("uri-file", "", "file with a vless URI (default stdin)")
+		uriFile = flag.String("uri-file", "", "file with a proxy URI (default stdin)")
 		tun     = flag.String("tun", sb.DefaultTunName, "tun interface name")
 		addr    = flag.String("addr", sb.DefaultTunAddress, "tun address")
 		server  = flag.String("server-ip", "", "resolved server address (optional)")
@@ -39,7 +41,7 @@ func main() {
 		fatal("чтение URI: %v", err)
 	}
 
-	res, err := sub.ParseVLESS(string(raw))
+	res, err := importer.ParseURI(strings.TrimSpace(string(raw)))
 	if err != nil {
 		fatal("разбор URI: %v", err)
 	}

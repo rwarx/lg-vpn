@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"lgvpn/internal/fsutil"
 	"lgvpn/internal/logx"
 	"lgvpn/internal/model"
 	"lgvpn/internal/netctl"
@@ -21,27 +22,96 @@ import (
 	"lgvpn/internal/sub"
 )
 
-// SetSubscriptionURL validates, stores and immediately refreshes a new URL.
+type preparedSubscription struct {
+	url     string
+	nodes   []model.Node
+	rejects []sub.Reject
+	encoded bool
+	res     *sub.FetchResult
+	valid   int
+}
+
+// SetSubscriptionURL validates, fetches, engine-checks and only then stores a
+// new subscription URL. On any failure settings, nodes, subscription metadata
+// and the previous working subscription stay untouched.
 func (a *App) SetSubscriptionURL(ctx context.Context, raw string) error {
 	raw = strings.TrimSpace(raw)
 	if err := sub.ValidateURL(raw); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	old := a.settings.SubscriptionURL
-	a.settings.SubscriptionURL = raw
-	if err := a.St.SaveSettings(a.settings); err != nil {
-		a.settings.SubscriptionURL = old
-		a.mu.Unlock()
+	a.Log.Infof("подписка: сохранена новая ссылка (%s)", sub.MaskURL(raw))
+	return a.ImportSubscription(ctx, raw)
+}
+
+// ImportSubscription is the transactional subscription import used both by
+// the manual URL screen and by Mobile Import. The new URL, node list and
+// metadata are committed only after every generated config passes engine
+// validation; otherwise the previous subscription remains intact.
+func (a *App) ImportSubscription(ctx context.Context, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if err := sub.ValidateURL(raw); err != nil {
 		return err
 	}
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+
+	a.mu.Lock()
+	a.refreshing = true
 	a.mu.Unlock()
-	a.Log.Infof("подписка: сохранена новая ссылка (%s)", sub.MaskURL(raw))
-	return a.Refresh(ctx, true)
+	defer func() {
+		a.mu.Lock()
+		a.refreshing = false
+		a.mu.Unlock()
+	}()
+
+	p, err := a.prepareSubscription(ctx, raw)
+	if err != nil {
+		return err
+	}
+	if err := a.commitSubscriptionLocked(p, raw, true); err != nil {
+		return err
+	}
+	return nil
+}
+
+// prepareSubscription fetches and validates a subscription in memory. It has
+// no side effects on the persisted settings, nodes, subscription metadata or
+// state files.
+func (a *App) prepareSubscription(ctx context.Context, rawURL string) (*preparedSubscription, error) {
+	a.mu.Lock()
+	prevNodes := append([]model.Node(nil), a.nodes...)
+	hwid := a.settings.HWID
+	a.mu.Unlock()
+
+	res, err := a.Fetcher.FetchWithMeta(ctx, rawURL, hwid)
+	if err != nil {
+		return nil, err
+	}
+	nodes, rejects, encoded, err := sub.ParseBody(res.Body)
+	if err != nil {
+		return nil, err
+	}
+	nodes = sub.Merge(prevNodes, nodes)
+	nodes = a.validateNodes(ctx, nodes)
+
+	valid := 0
+	for _, n := range nodes {
+		if n.Valid {
+			valid++
+		}
+	}
+	if valid == 0 {
+		return nil, fmt.Errorf("после проверки не осталось рабочих конфигураций")
+	}
+	return &preparedSubscription{
+		url: rawURL, nodes: nodes, rejects: rejects, encoded: encoded, res: res, valid: valid,
+	}, nil
 }
 
 // ClearSubscription forgets the subscription and the node list.
 func (a *App) ClearSubscription(ctx context.Context) error {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 	a.disconnectLocked(ctx)
@@ -52,6 +122,7 @@ func (a *App) ClearSubscription(ctx context.Context) error {
 	a.state.SubscriptionStatus = "never"
 	a.state.LastRefresh = time.Time{}
 	a.state.LastRefreshError = ""
+	a.state.SubscriptionError = ""
 	_ = a.St.SaveSettings(a.settings)
 	_ = a.St.SaveNodes(nil)
 	_ = a.St.SaveMeta(a.meta)
@@ -66,15 +137,13 @@ func (a *App) ClearSubscription(ctx context.Context) error {
 // A running tunnel is never interrupted: the active node is kept if it still
 // exists in the fresh list.
 func (a *App) Refresh(ctx context.Context, manual bool) error {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+
 	a.mu.Lock()
-	if a.refreshing {
-		a.mu.Unlock()
-		return nil
-	}
 	a.refreshing = true
 	url := a.settings.SubscriptionURL
 	interval := a.settings.RefreshIntervalMin
-	prevNodes := append([]model.Node(nil), a.nodes...)
 	a.state.LastRefreshAttempt = time.Now().UTC()
 	attemptState := a.state
 	a.mu.Unlock()
@@ -98,53 +167,50 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 	if url == "" {
 		return fmt.Errorf("подписка не настроена")
 	}
-
-	res, err := a.Fetcher.FetchWithMeta(ctx, url, a.hwid())
+	p, err := a.prepareSubscription(ctx, url)
 	if err != nil {
 		a.recordRefreshError(err)
 		return err
 	}
-	nodes, rejects, encoded, err := sub.ParseBody(res.Body)
-	if err != nil {
+	if err := a.commitSubscriptionLocked(p, "", false); err != nil {
 		a.recordRefreshError(err)
 		return err
 	}
-	nodes = sub.Merge(prevNodes, nodes)
-	nodes = a.validateNodes(ctx, nodes)
+	ok = true
+	return nil
+}
 
-	valid := 0
-	for _, n := range nodes {
-		if n.Valid {
-			valid++
-		}
-	}
-	if valid == 0 {
-		err := fmt.Errorf("после проверки не осталось рабочих конфигураций")
-		a.recordRefreshError(err)
-		return err
-	}
-
+// commitSubscriptionLocked persists a prepared subscription transactionally
+// and applies it in memory. updateURL additionally replaces the stored
+// subscription URL. If any file write fails, previously written files are
+// restored and in-memory state is left unchanged.
+func (a *App) commitSubscriptionLocked(p *preparedSubscription, newURL string, updateURL bool) error {
 	a.mu.Lock()
+	settings := a.settings
 	prevActive := a.state.NodeID
-	a.nodes = nodes
-	a.meta = store.SubMeta{
-		URLMasked:   sub.MaskURL(url),
-		LastSuccess: time.Now().UTC(),
-		NodeCount:   valid,
-		Encoded:     encoded,
-		Rejected:    len(rejects),
-		Expire:      res.Expire,
-		Upload:      res.Upload,
-		Download:    res.Download,
-		Total:       res.Total,
+	if updateURL {
+		settings.SubscriptionURL = newURL
 	}
-	a.state.LastRefresh = a.meta.LastSuccess
-	a.state.LastRefreshError = ""
-	a.state.SubscriptionStatus = "ok"
-	a.state.SubscriptionError = ""
-	// Keep the active node if it survived the refresh.
+	now := time.Now().UTC()
+	meta := store.SubMeta{
+		URLMasked:   sub.MaskURL(p.url),
+		LastSuccess: now,
+		NodeCount:   p.valid,
+		Encoded:     p.encoded,
+		Rejected:    len(p.rejects),
+		Expire:      p.res.Expire,
+		Upload:      p.res.Upload,
+		Download:    p.res.Download,
+		Total:       p.res.Total,
+	}
+	state := a.state
+	state.LastRefresh = now
+	state.LastRefreshAttempt = now
+	state.LastRefreshError = ""
+	state.SubscriptionStatus = "ok"
+	state.SubscriptionError = ""
 	stillThere := false
-	for _, n := range a.nodes {
+	for _, n := range p.nodes {
 		if n.ID == prevActive && n.Valid {
 			stillThere = true
 			break
@@ -152,17 +218,66 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 	}
 	wasConnected := a.state.VPN == model.StateConnected || a.state.VPN == model.StateReconnecting
 	if prevActive != "" && !stillThere {
-		a.state.NodeID = ""
+		state.NodeID = ""
 	}
-	st := a.state
-	intervalMinutes := a.settings.RefreshIntervalMin
+	intervalMinutes := settings.RefreshIntervalMin
 	a.mu.Unlock()
 
-	_ = a.St.SaveNodes(nodes)
-	_ = a.St.SaveMeta(a.meta)
-	_ = a.St.SaveState(st)
+	// Snapshot the exact files we may touch so a failed write can roll back.
+	names := []string{"nodes.json", "subscription.json", "state.json"}
+	if updateURL {
+		names = append(names, "settings.json")
+	}
+	type fileSnap struct {
+		name   string
+		data   []byte
+		exists bool
+	}
+	snaps := make([]fileSnap, 0, len(names))
+	for _, name := range names {
+		b, err := os.ReadFile(a.St.Path(name))
+		snaps = append(snaps, fileSnap{name: name, data: b, exists: err == nil})
+	}
+	restore := func() {
+		for _, s := range snaps {
+			target := a.St.Path(s.name)
+			if s.exists {
+				_ = fsutil.WriteFileAtomic(target, s.data, 0o600)
+			} else {
+				_ = os.Remove(target)
+			}
+		}
+	}
+	writeErr := a.St.SaveNodes(p.nodes)
+	if writeErr == nil {
+		writeErr = a.St.SaveMeta(meta)
+	}
+	if writeErr == nil {
+		writeErr = a.St.SaveState(state)
+	}
+	if writeErr == nil && updateURL {
+		writeErr = a.St.SaveSettings(settings)
+	}
+	if writeErr != nil {
+		restore()
+		return writeErr
+	}
+
+	a.mu.Lock()
+	if updateURL {
+		a.settings = settings
+	}
+	a.nodes = p.nodes
+	a.meta = meta
+	a.state = state
+	if intervalMinutes < 15 {
+		intervalMinutes = 60
+	}
+	a.nextRefresh = time.Now().Add(time.Duration(intervalMinutes) * time.Minute)
+	a.mu.Unlock()
+
 	a.Log.Infof("подписка: %d серверов, отклонено %d, base64=%v, следующее обновление через %d мин",
-		valid, len(rejects), encoded, intervalMinutes)
+		p.valid, len(p.rejects), p.encoded, intervalMinutes)
 
 	if wasConnected && prevActive != "" && !stillThere {
 		a.setNotice("Активный сервер исчез из подписки — выполняется переключение")
@@ -174,8 +289,7 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 			}
 		}()
 	}
-	if !wasConnected && a.Settings().AutoConnect && !a.isUserOffline() {
-		// First successful refresh with autoconnect enabled.
+	if !wasConnected && settings.AutoConnect && !a.isUserOffline() {
 		go func() {
 			c, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
@@ -184,7 +298,6 @@ func (a *App) Refresh(ctx context.Context, manual bool) error {
 			}
 		}()
 	}
-	ok = true
 	return nil
 }
 
@@ -264,21 +377,13 @@ func (a *App) validateNodes(ctx context.Context, nodes []model.Node) []model.Nod
 	dir := filepath.Join(a.St.RuntimeDir(), "check")
 	_ = os.MkdirAll(dir, 0o700)
 
-	const limit = 12
-	if len(nodes) > limit {
-		// Validate the most promising subset; the rest is validated on demand
-		// right before a connection is attempted.
-		for i := limit; i < len(nodes); i++ {
-			nodes[i].Valid = true
-		}
-	}
 	sem := make(chan struct{}, 2)
 	var wg sync.WaitGroup
-	budget := 60 * time.Second
+	budget := 180 * time.Second
 	vctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	for i := 0; i < len(nodes) && i < limit; i++ {
+	for i := 0; i < len(nodes); i++ {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(idx int) {
@@ -300,9 +405,15 @@ func (a *App) validateNodes(ctx context.Context, nodes []model.Node) []model.Nod
 			defer os.Remove(p)
 			cc, cancel := context.WithTimeout(vctx, 20*time.Second)
 			defer cancel()
-			if err := a.Eng.Check(cc, p); err != nil {
+			var checkErr error
+			if a.checkCfg != nil {
+				checkErr = a.checkCfg(cc, p)
+			} else {
+				checkErr = a.Eng.Check(cc, p)
+			}
+			if checkErr != nil {
 				nodes[idx].Valid = false
-				nodes[idx].LastError = err.Error()
+				nodes[idx].LastError = checkErr.Error()
 				return
 			}
 			nodes[idx].Valid = true

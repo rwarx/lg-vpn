@@ -56,12 +56,12 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 
 // Env describes the physical network LG VPN is attached to.
 type Env struct {
-	Iface     string   `json:"iface"`
-	Gateway   string   `json:"gateway"`
-	LANCIDRs  []string `json:"lan_cidrs"`
-	HasIPv6   bool     `json:"has_ipv6"`
-	Tools     Tools    `json:"tools"`
-	PolicyOK  bool     `json:"policy_ok"`
+	Iface    string   `json:"iface"`
+	Gateway  string   `json:"gateway"`
+	LANCIDRs []string `json:"lan_cidrs"`
+	HasIPv6  bool     `json:"has_ipv6"`
+	Tools    Tools    `json:"tools"`
+	PolicyOK bool     `json:"policy_ok"`
 }
 
 // Tools reports which system utilities were found.
@@ -86,10 +86,10 @@ type Snapshot struct {
 	Rules     []Rule    `json:"rules"`
 	Saved     []string  `json:"saved_routes"` // raw default route lines (default mode)
 
-	ResolvPath   string `json:"resolv_path"`
-	ResolvHad    bool   `json:"resolv_had"`
-	ResolvOld    string `json:"resolv_old"`
-	DNSManaged   bool   `json:"dns_managed"`
+	ResolvPath string `json:"resolv_path"`
+	ResolvHad  bool   `json:"resolv_had"`
+	ResolvOld  string `json:"resolv_old"`
+	DNSManaged bool   `json:"dns_managed"`
 
 	KillSwitch bool `json:"kill_switch"`
 	IPv6Block  bool `json:"ipv6_block"`
@@ -104,12 +104,12 @@ type Rule struct {
 
 // ApplyRequest is the desired tunnel network state.
 type ApplyRequest struct {
-	ServerIPs []string
-	TunName   string
-	DNSMode   string
+	ServerIPs  []string
+	TunName    string
+	DNSMode    string
 	KillSwitch bool
-	BlockIPv6 bool
-	MTU       int
+	BlockIPv6  bool
+	MTU        int
 }
 
 // Manager applies and reverts network configuration.

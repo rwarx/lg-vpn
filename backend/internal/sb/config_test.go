@@ -11,7 +11,7 @@ import (
 func testNode() model.Node {
 	return model.Node{
 		ID: "abc", Name: "NL 1", Host: "nl1.example.com", Port: 443,
-		UUID: "11111111-2222-3333-4444-555555555555",
+		UUID:    "11111111-2222-3333-4444-555555555555",
 		Network: "tcp", Security: "reality", SNI: "www.microsoft.com",
 		Fingerprint: "chrome", PublicKey: "Xr4t3Q0k9m2s7v1c5b8n0aZ2lP6yH4jK8wQ1eR3tY6u",
 		ShortID: "ab12", Flow: "xtls-rprx-vision", Encryption: "none",
@@ -112,5 +112,38 @@ func TestMTUAndStackFromSettings(t *testing.T) {
 	}
 	if cfg.Inbounds[0].MTU != 1280 || cfg.Inbounds[0].Stack != "gvisor" {
 		t.Fatalf("settings not applied: %+v", cfg.Inbounds[0])
+	}
+}
+
+func TestRejectsUnsupportedTransports(t *testing.T) {
+	for _, netw := range []string{"http", "h2", "kcp", "quic"} {
+		n := testNode()
+		n.Network = netw
+		if _, err := Build(BuildOptions{Node: n, Settings: model.DefaultSettings()}); err == nil {
+			t.Errorf("transport %q silently accepted", netw)
+		}
+	}
+	for _, netw := range []string{"tcp", "ws", "grpc"} {
+		n := testNode()
+		n.Network = netw
+		n.Security = "tls"
+		if _, err := Build(BuildOptions{Node: n, Settings: model.DefaultSettings()}); err != nil {
+			t.Errorf("supported transport %q rejected: %v", netw, err)
+		}
+	}
+	bad := &Config{}
+	if err := Validate(bad); err == nil {
+		t.Fatal("empty config must fail")
+	}
+}
+
+func TestValidateRejectsUnknownTransportInConfig(t *testing.T) {
+	cfg, err := Build(BuildOptions{Node: testNode(), Settings: model.DefaultSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Outbounds[0].Transport = &Transport{Type: "http"}
+	if err := Validate(cfg); err == nil {
+		t.Fatal("unsupported transport in config must be rejected")
 	}
 }

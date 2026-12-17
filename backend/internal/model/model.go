@@ -1,23 +1,37 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
-// Node is one parsed VLESS server from a subscription.
+// Node is one parsed proxy server from a subscription.
 //
-// Secret fields (UUID, Reality public key, short id) must never be written to
-// logs. They are stored in nodes.json with mode 0600 only.
+// Secret fields (credentials, Reality public key, short id) must never be
+// written to logs. They are stored in nodes.json with mode 0600 only.
 type Node struct {
-	ID   string `json:"id"`   // stable identifier derived from uuid|host|port
-	FP   string `json:"fp"`   // secondary fingerprint (uuid|pbk|sni) for re-matching
+	ID   string `json:"id"`   // stable identifier derived from protocol, credentials, host, port
+	FP   string `json:"fp"`   // secondary fingerprint for re-matching after edits
 	Name string `json:"name"` // display name from the subscription fragment
+
+	// Protocol is vless, vmess, trojan, shadowsocks, hysteria2, tuic, socks
+	// or http. Legacy nodes.json files have no protocol field and are VLESS.
+	Protocol string `json:"protocol,omitempty"`
 
 	Host string `json:"host"`
 	Port int    `json:"port"`
 
-	UUID string `json:"uuid"`
+	// Credentials. Which fields are used depends on Protocol.
+	UUID          string `json:"uuid,omitempty"`
+	Password      string `json:"password,omitempty"`
+	Username      string `json:"username,omitempty"`
+	Method        string `json:"method,omitempty"`         // shadowsocks cipher
+	VMessSecurity string `json:"vmess_security,omitempty"` // auto | none | zero | aes-128-cfb | aes-128-gcm | chacha20-poly1305
+	AlterID       int    `json:"alter_id,omitempty"`
+	SocksVersion  string `json:"socks_version,omitempty"` // 4 | 4a | 5
 
 	// Transport / security
-	Network     string `json:"network"`      // tcp | ws | grpc | h2 | http
+	Network     string `json:"network"`      // tcp | ws | grpc (V2Ray-style protocols)
 	Security    string `json:"security"`     // reality | tls | none
 	SNI         string `json:"sni"`          //
 	Fingerprint string `json:"fingerprint"`  // utls fingerprint, e.g. chrome
@@ -29,6 +43,14 @@ type Node struct {
 	Path        string `json:"path"`         // ws path
 	HostHeader  string `json:"host_header"`  // ws host
 	ServiceName string `json:"service_name"` // grpc
+
+	// Hysteria2 / TUIC options.
+	ObfsType          string `json:"obfs_type,omitempty"`          // hysteria2: salamander
+	ObfsPassword      string `json:"obfs_password,omitempty"`      //
+	UpMbps            int    `json:"up_mbps,omitempty"`            //
+	DownMbps          int    `json:"down_mbps,omitempty"`          //
+	CongestionControl string `json:"congestion_control,omitempty"` // TUIC: cubic | new_reno | bbr
+	UDPRelayMode      string `json:"udp_relay_mode,omitempty"`     // TUIC: native | quic
 
 	// Optional provider information
 	CountryCode string `json:"country_code"` // ISO 3166-1 alpha-2 when derivable
@@ -45,6 +67,55 @@ type Node struct {
 	// carry traffic. AUTO skips it until the deadline, so one broken server
 	// cannot trap the service in a reconnect loop.
 	CooldownUntil time.Time `json:"cooldown_until,omitempty"`
+}
+
+// ProtocolID returns the normalized protocol identifier. Empty means VLESS
+// for nodes.json files written before Universal Import was added.
+func (n Node) ProtocolID() string {
+	p := strings.ToLower(strings.TrimSpace(n.Protocol))
+	if p == "" {
+		return "vless"
+	}
+	return p
+}
+
+// ProtocolLabel returns the human-readable protocol name for the UI.
+func (n Node) ProtocolLabel() string {
+	switch n.ProtocolID() {
+	case "vless":
+		return "VLESS"
+	case "vmess":
+		return "VMess"
+	case "trojan":
+		return "Trojan"
+	case "shadowsocks":
+		return "Shadowsocks"
+	case "hysteria2":
+		return "Hysteria2"
+	case "tuic":
+		return "TUIC"
+	case "socks":
+		return "SOCKS"
+	case "http":
+		return "HTTP"
+	default:
+		return strings.ToUpper(n.ProtocolID())
+	}
+}
+
+// TransportLabel returns a short transport description for the UI.
+func (n Node) TransportLabel() string {
+	switch n.ProtocolID() {
+	case "shadowsocks", "socks", "http":
+		return "TCP"
+	case "hysteria2", "tuic":
+		return "QUIC"
+	default:
+		if n.Network == "" {
+			return "TCP"
+		}
+		return n.Network
+	}
 }
 
 // Endpoint returns "host:port" safely (IPv6 hosts are bracketed).
@@ -143,10 +214,10 @@ const (
 
 // State is the persisted runtime status (state.json).
 type State struct {
-	VPN          VPNState  `json:"vpn"`
-	Since        time.Time `json:"since"`
-	NodeID       string    `json:"node_id"`
-	Error        string    `json:"error"`
+	VPN    VPNState  `json:"vpn"`
+	Since  time.Time `json:"since"`
+	NodeID string    `json:"node_id"`
+	Error  string    `json:"error"`
 
 	LastRefresh        time.Time `json:"last_refresh"`
 	LastRefreshAttempt time.Time `json:"last_refresh_attempt"`
@@ -155,9 +226,9 @@ type State struct {
 	SubscriptionStatus string `json:"subscription_status"` // ok | error | never
 	SubscriptionError  string `json:"subscription_error"`
 
-	ExternalIP  string `json:"external_ip"`
-	EnginePID   int    `json:"engine_pid"`
-	Reconnects  int    `json:"reconnects"`
-	LastBoot    time.Time `json:"last_boot"`
-	AutoSwitched string  `json:"auto_switched,omitempty"`
+	ExternalIP   string    `json:"external_ip"`
+	EnginePID    int       `json:"engine_pid"`
+	Reconnects   int       `json:"reconnects"`
+	LastBoot     time.Time `json:"last_boot"`
+	AutoSwitched string    `json:"auto_switched,omitempty"`
 }

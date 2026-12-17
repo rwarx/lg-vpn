@@ -23,6 +23,7 @@ import (
 	"lgvpn/internal/engine"
 	"lgvpn/internal/logx"
 	"lgvpn/internal/netctl"
+	"lgvpn/internal/pairing"
 	"lgvpn/internal/store"
 	"lgvpn/internal/version"
 )
@@ -96,9 +97,15 @@ func runDaemon(dir, listen string, noAPI bool) int {
 	_ = os.WriteFile(filepath.Join(dir, "lgvpnd.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	defer os.Remove(filepath.Join(dir, "lgvpnd.pid"))
 
+	pm := pairing.New(func(ctx context.Context, raw string) error {
+		return a.ImportSubscription(ctx, raw)
+	}, a.Log, pairing.Options{})
+	defer pm.Close()
+
 	var srv *api.Server
 	if !noAPI {
 		srv = api.New(a, token, listen, a.Log)
+		srv.Pairing = pm
 		if err := srv.Start(); err != nil {
 			a.Log.Errorf("api: %v", err)
 			fmt.Fprintf(os.Stderr, "не удалось открыть %s: %v\n", listen, err)

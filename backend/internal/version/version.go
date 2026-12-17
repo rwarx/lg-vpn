@@ -3,9 +3,9 @@ package version
 
 const (
 	// Version is the application (UI + backend) version.
-	Version = "0.2.3"
+	Version = "0.3.0"
 	// BackendVersion is the daemon version.
-	BackendVersion = "0.2.3"
+	BackendVersion = "0.3.0"
 	// EngineName is the bundled VPN engine.
 	EngineName = "sing-box"
 	// EngineVersion is the engine build used by this release.
